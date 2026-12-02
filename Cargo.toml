@@ -148,7 +148,7 @@ bzip2 = "0.6"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 cap-std = "4"
 pty-process = { version = "0.5", features = ["async"] }
-nix = { version = "0.31", features = ["socket", "user", "net"] }
+nix = { version = "0.32", features = ["socket", "user", "net"] }
 # In-sandbox confinement for runebox-supervisor (Linux only).
 landlock = "0.4"
 seccompiler = "0.5"
