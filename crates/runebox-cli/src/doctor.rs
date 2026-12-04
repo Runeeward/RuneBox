@@ -36,6 +36,20 @@ pub mod ids {
     pub const CHARTER: &str = "charter.lint";
     /// The Charter's runtime backend is reachable.
     pub const RUNTIME: &str = "runtime.backend";
+    /// The container engine runs rootless.
+    pub const ENGINE_ROOTLESS: &str = "engine.rootless";
+    /// The container engine applies a seccomp profile.
+    pub const ENGINE_SECCOMP: &str = "engine.seccomp";
+    /// The container engine uses cgroup v2.
+    pub const ENGINE_CGROUP: &str = "engine.cgroup";
+    /// The Kubernetes context's API server is reachable.
+    pub const K8S_CONTEXT: &str = "k8s.context";
+    /// The managed namespace enforces the expected Pod Security level.
+    pub const K8S_NAMESPACE: &str = "k8s.namespace";
+    /// The runebox CRDs are installed.
+    pub const K8S_CRDS: &str = "k8s.crds";
+    /// The controller, when installed, matches the CLI version.
+    pub const K8S_CONTROLLER: &str = "k8s.controller";
     /// Every `[[env]]` secret source resolves.
     pub const SECRETS: &str = "secrets.sources";
     /// The sandbox image is a published reference.
@@ -43,13 +57,27 @@ pub mod ids {
 
     /// Every ID, in report order.
     pub const ALL: &[&str] = &[
-        VERSION, CONFIG_DIR, POLICIES, STATE_DIR, CHARTER, RUNTIME, SECRETS, IMAGE,
+        VERSION,
+        CONFIG_DIR,
+        POLICIES,
+        STATE_DIR,
+        CHARTER,
+        RUNTIME,
+        ENGINE_ROOTLESS,
+        ENGINE_SECCOMP,
+        ENGINE_CGROUP,
+        K8S_CONTEXT,
+        K8S_NAMESPACE,
+        K8S_CRDS,
+        K8S_CONTROLLER,
+        SECRETS,
+        IMAGE,
     ];
 }
 
-const OK: &str = "ok";
-const WARN: &str = "warn";
-const FAIL: &str = "fail";
+pub(crate) const OK: &str = "ok";
+pub(crate) const WARN: &str = "warn";
+pub(crate) const FAIL: &str = "fail";
 
 /// One readiness check reported by `doctor`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -76,6 +104,9 @@ pub enum Action {
     Chmod(PathBuf, u32),
     /// Write the starter Charter (`quickstart`) into this directory.
     WriteStarter(PathBuf),
+    /// Server-side-apply the runebox CRDs into the current Kubernetes
+    /// context. Cluster-wide, so it runs only when its check is named.
+    InstallCrds,
 }
 
 impl Action {
@@ -88,10 +119,17 @@ impl Action {
                 "write the starter policy {}",
                 dir.join("quickstart.toml").display()
             ),
+            Self::InstallCrds => "install the runebox CRDs into the current context".into(),
         }
     }
 
-    fn apply(&self) -> Result<()> {
+    /// Changes something outside the config and state directories, so
+    /// `fix` applies it only when the user names its check.
+    pub fn needs_named_check(&self) -> bool {
+        matches!(self, Self::InstallCrds)
+    }
+
+    async fn apply(&self) -> Result<()> {
         match self {
             Self::CreateDir(path) => {
                 let dir = path.to_string_lossy();
@@ -103,6 +141,7 @@ impl Action {
                 crate::onboarding::write_starter_into(&dir.to_string_lossy(), "quickstart", false)
                     .map(|_| ())
             }
+            Self::InstallCrds => crate::doctor_backend::install_crds_current().await,
         }
     }
 }
@@ -128,7 +167,7 @@ pub struct Diagnosis {
 }
 
 impl Diagnosis {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             checks: Vec::new(),
             repairs: Vec::new(),
@@ -136,7 +175,7 @@ impl Diagnosis {
         }
     }
 
-    fn push(
+    pub(crate) fn push(
         &mut self,
         id: &'static str,
         status: &str,
@@ -169,12 +208,13 @@ impl Diagnosis {
 
     /// The check with this ID, if it ran.
     #[cfg(test)]
-    fn check(&self, id: &str) -> Option<&DoctorCheck> {
+    pub(crate) fn check(&self, id: &str) -> Option<&DoctorCheck> {
         self.checks.iter().find(|c| c.id == id)
     }
 }
 
-/// The pre-ID check names, still reported as `name`.
+/// The pre-ID check names, still reported as `name`; newer checks use
+/// their ID.
 fn short_name(id: &str) -> &str {
     match id {
         ids::VERSION => "version",
@@ -282,7 +322,12 @@ pub async fn fix(
     let name = name.unwrap_or("");
     let d = run_doctor(&config_dir, name).await;
     let wanted = |id: &str| only.is_empty() || only.iter().any(|o| o == id);
-    let plan: Vec<&Repair> = d.repairs.iter().filter(|r| wanted(r.check)).collect();
+    let named = |id: &str| only.iter().any(|o| o == id);
+    let (plan, held): (Vec<&Repair>, Vec<&Repair>) = d
+        .repairs
+        .iter()
+        .filter(|r| wanted(r.check))
+        .partition(|r| !r.action.needs_named_check() || named(r.check));
     let manual: Vec<&DoctorCheck> = d
         .checks
         .iter()
@@ -292,6 +337,16 @@ pub async fn fix(
     let mut out = std::io::stdout().lock();
     for r in &plan {
         writeln!(out, "{:<7} {:<16} {}", "plan", r.check, r.action.describe())?;
+    }
+    for r in &held {
+        writeln!(
+            out,
+            "{:<7} {:<16} {}; name it with --check {}",
+            "held",
+            r.check,
+            r.action.describe(),
+            r.check
+        )?;
     }
     for c in &manual {
         writeln!(out, "{:<7} {:<16} {}", "manual", c.id, c.message)?;
@@ -314,7 +369,7 @@ pub async fn fix(
 
     let mut failed = 0;
     for r in &plan {
-        match r.action.apply() {
+        match r.action.apply().await {
             Ok(()) => writeln!(
                 out,
                 "{:<7} {:<16} {}",
@@ -389,7 +444,10 @@ pub async fn run_doctor(config_dir: &str, requested: &str) -> Diagnosis {
     );
 
     match runebox_backend::for_charter(&p).await {
-        Ok(be) => d.push(ids::RUNTIME, OK, format!("{} reachable", be.name()), vec![]),
+        Ok(be) => {
+            d.push(ids::RUNTIME, OK, format!("{} reachable", be.name()), vec![]);
+            crate::doctor_backend::backend_checks(&mut d, be.name()).await;
+        }
         Err(e) => d.push(
             ids::RUNTIME,
             FAIL,
@@ -691,8 +749,11 @@ mod tests {
         let check = before.check(id).unwrap();
         assert_ne!(check.status, OK, "{id} should need a repair: {check:?}");
         assert!(check.fix.is_some(), "{id} has no repair: {check:?}");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         for r in before.repairs.iter().filter(|r| r.check == id) {
-            r.action.apply().unwrap();
+            rt.block_on(r.action.apply()).unwrap();
         }
         let after = local(config, state);
         assert_eq!(after.check(id).unwrap().status, OK, "{after:?}");
@@ -773,7 +834,19 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for id in ids::ALL {
             assert!(seen.insert(*id), "duplicate check id {id}");
-            assert_ne!(short_name(id), *id, "{id} has no short name");
+        }
+        // Checks that predate IDs keep their old `name`.
+        for id in [
+            ids::VERSION,
+            ids::CONFIG_DIR,
+            ids::POLICIES,
+            ids::STATE_DIR,
+            ids::CHARTER,
+            ids::RUNTIME,
+            ids::SECRETS,
+            ids::IMAGE,
+        ] {
+            assert_ne!(short_name(id), id, "{id} has no short name");
         }
     }
 

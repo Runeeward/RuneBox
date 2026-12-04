@@ -2,4 +2,4 @@ $ runebox -c empty fix --check nope
 exit: 1
 --- stdout
 --- stderr
-error: unknown check "nope"; known checks: cli.version, config.dir, config.policies, state.dir, charter.lint, runtime.backend, secrets.sources, image.reference
+error: unknown check "nope"; known checks: cli.version, config.dir, config.policies, state.dir, charter.lint, runtime.backend, engine.rootless, engine.seccomp, engine.cgroup, k8s.context, k8s.namespace, k8s.crds, k8s.controller, secrets.sources, image.reference

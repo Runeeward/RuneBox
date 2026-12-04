@@ -3598,6 +3598,9 @@ dependencies = [
  "ed25519-dalek",
  "futures-util",
  "hex",
+ "http",
+ "http-body-util",
+ "k8s-openapi",
  "kube",
  "nix",
  "rand 0.10.4",
@@ -3623,6 +3626,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
+ "tower",
  "tracing",
  "url",
 ]
