@@ -70,7 +70,7 @@ rsa = { version = "0.9", features = ["sha2"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 humantime = "2"
 # Cron expressions for scheduled agent runs (chrono only).
-croner = { version = "4", default-features = false, features = ["chrono"] }
+croner = { version = "5", default-features = false, features = ["chrono"] }
 
 # Async, HTTP and networking.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "signal", "time", "sync", "fs"] }
@@ -148,7 +148,7 @@ bzip2 = "0.6"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 cap-std = "4"
 pty-process = { version = "0.5", features = ["async"] }
-nix = { version = "0.31", features = ["socket", "user", "net"] }
+nix = { version = "0.32", features = ["socket", "user", "net"] }
 # In-sandbox confinement for runebox-supervisor (Linux only).
 landlock = "0.4"
 seccompiler = "0.5"
