@@ -48,7 +48,7 @@ helm:
 # Each ignored advisory has its reason in deny.toml.
 security:
 	$(CARGO) deny --locked check
-	$(CARGO) audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0620
+	$(CARGO) audit --ignore RUSTSEC-2026-0620
 
 # Mirrors the source, SDK, Charter, Helm, and dependency checks required
 # before merge. Container scans, Docker integration and runtime E2E tests
