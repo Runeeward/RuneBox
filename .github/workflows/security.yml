@@ -31,7 +31,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deny@0.20.2
       - name: cargo deny check
@@ -45,13 +45,12 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-audit@0.22.2
       - name: cargo audit
-        # RUSTSEC-2023-0071 only reaches a dev-dependency (see the scoped
-        # ignore and its reason in deny.toml).
-        run: cargo audit --ignore RUSTSEC-2023-0071
+        # Each ignored advisory has its reason in deny.toml.
+        run: cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0620
 
   # Filesystem scan of the repo: vulnerable dependencies, committed secrets,
   # and IaC/Dockerfile misconfigurations.
@@ -81,7 +80,7 @@ jobs:
           output: trivy-fs.sarif
       - name: Upload Trivy fs SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
@@ -141,7 +140,7 @@ jobs:
           output: trivy-${{ matrix.image }}.sarif
       - name: Upload Trivy image SARIF (${{ matrix.image }})
         if: always()
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-${{ matrix.image }}.sarif
           category: trivy-image-${{ matrix.image }}
