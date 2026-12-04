@@ -15,7 +15,7 @@
 use std::fs;
 use std::io;
 use std::net::TcpListener;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -132,14 +132,6 @@ fn loopback_up() -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Wraps an accepted socket descriptor.
-#[allow(unsafe_code)]
-fn owned(fd: std::os::fd::RawFd) -> OwnedFd {
-    // SAFETY: `fd` was just returned by accept(2) and is owned by nobody
-    // else; it is wrapped exactly once.
-    unsafe { OwnedFd::from_raw_fd(fd) }
 }
 
 fn vsock_listen(port: u32) -> io::Result<OwnedFd> {
@@ -460,9 +452,9 @@ pub fn boot() -> ! {
     };
     log(&format!("ready on vsock port {port}"));
     loop {
-        match nix::sys::socket::accept4(listener.as_raw_fd(), SockFlag::SOCK_CLOEXEC) {
+        match nix::sys::socket::accept4(&listener, SockFlag::SOCK_CLOEXEC) {
             Ok(fd) => {
-                let conn = UnixStream::from(owned(fd));
+                let conn = UnixStream::from(fd);
                 let a = Arc::clone(&agent);
                 thread::spawn(move || a.serve(conn));
             }
