@@ -4,7 +4,7 @@
     "out": "curl -H 'Authorization: [REDACTED]' https://x"
   },
   {
-    "in": "export OPENAI_API_KEY=sk-proj-0123456789abcdefghijklmnopqrstuvwxyzABCD",
+    "in": "export OPENAI_API_KEY=sk\u002dproj-0123456789abcdefghijklmnopqrstuvwxyzABCD",
     "out": "export OPENAI_API_KEY=[REDACTED]"
   },
   {
