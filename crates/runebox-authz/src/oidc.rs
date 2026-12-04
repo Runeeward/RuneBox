@@ -563,40 +563,39 @@ mod tests {
     use axum::Router;
     use axum::routing::get;
     use rsa::pkcs1v15::SigningKey;
-    // rsa 0.9 signs with the digest 0.10 line, so take its own sha2.
     use rsa::sha2::Sha256;
     use rsa::signature::{SignatureEncoding, Signer};
     use rsa::traits::PublicKeyParts;
-    use rsa::{RsaPrivateKey, RsaPublicKey};
+    use rsa::{Generate, PrivateKey, PublicKey};
     use serde_json::json;
 
-    /// One 2048-bit key per test binary; generation is slow in debug builds.
-    fn test_key() -> &'static RsaPrivateKey {
-        static KEY: OnceLock<RsaPrivateKey> = OnceLock::new();
-        KEY.get_or_init(|| RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).expect("keygen"))
+    /// One key per test binary; generation is slow in debug builds.
+    fn test_key() -> &'static PrivateKey {
+        static KEY: OnceLock<PrivateKey> = OnceLock::new();
+        KEY.get_or_init(PrivateKey::generate)
     }
 
-    fn other_key() -> &'static RsaPrivateKey {
-        static KEY: OnceLock<RsaPrivateKey> = OnceLock::new();
-        KEY.get_or_init(|| RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).expect("keygen"))
+    fn other_key() -> &'static PrivateKey {
+        static KEY: OnceLock<PrivateKey> = OnceLock::new();
+        KEY.get_or_init(PrivateKey::generate)
     }
 
-    fn decoding_key(key: &RsaPublicKey) -> RsaKey {
+    fn decoding_key(key: &PublicKey) -> RsaKey {
         RsaKey {
-            n: key.n().to_bytes_be(),
-            e: key.e().to_bytes_be(),
+            n: key.n().to_be_bytes_trimmed_vartime().to_vec(),
+            e: key.e().to_be_bytes_trimmed_vartime().to_vec(),
         }
     }
 
-    fn jwk(key: &RsaPublicKey, kid: &str) -> Value {
+    fn jwk(key: &PublicKey, kid: &str) -> Value {
         json!({
             "kty": "RSA", "use": "sig", "alg": "RS256", "kid": kid,
-            "n": URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
-            "e": URL_SAFE_NO_PAD.encode(key.e().to_bytes_be()),
+            "n": URL_SAFE_NO_PAD.encode(key.n().to_be_bytes_trimmed_vartime()),
+            "e": URL_SAFE_NO_PAD.encode(key.e().to_be_bytes_trimmed_vartime()),
         })
     }
 
-    fn signed_jwt_with_alg(key: &RsaPrivateKey, alg: &str, kid: &str, claims: &Value) -> String {
+    fn signed_jwt_with_alg(key: &PrivateKey, alg: &str, kid: &str, claims: &Value) -> String {
         let header = json!({"alg": alg, "kid": kid, "typ": "JWT"});
         let unsigned = format!(
             "{}.{}",
@@ -608,7 +607,7 @@ mod tests {
         format!("{unsigned}.{}", URL_SAFE_NO_PAD.encode(signature))
     }
 
-    fn signed_jwt(key: &RsaPrivateKey, kid: &str, claims: &Value) -> String {
+    fn signed_jwt(key: &PrivateKey, kid: &str, claims: &Value) -> String {
         signed_jwt_with_alg(key, "RS256", kid, claims)
     }
 
