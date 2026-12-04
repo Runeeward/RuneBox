@@ -14,6 +14,7 @@ mod cli;
 mod cohort;
 mod common;
 mod doctor;
+mod doctor_backend;
 mod efficiency;
 mod enter;
 mod inspect;

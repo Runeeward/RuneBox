@@ -43,6 +43,7 @@ crossterm.workspace = true
 ed25519-dalek.workspace = true
 futures-util.workspace = true
 hex.workspace = true
+k8s-openapi.workspace = true
 kube.workspace = true
 rand.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
@@ -60,6 +61,9 @@ url.workspace = true
 nix.workspace = true
 
 [dev-dependencies]
+http.workspace = true
+http-body-util.workspace = true
+tower.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 tempfile.workspace = true
