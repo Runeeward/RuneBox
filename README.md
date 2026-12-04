@@ -49,6 +49,8 @@ runebox evidence verify run.json              # independent policy/audit verific
 
 Every `doctor` check has a stable ID (`state.dir`, `config.policies`, ...), shown in the text report and in `--json`. `runebox fix` makes the repairs that are safe and local: it creates missing directories, tightens file modes and writes a missing starter policy. It only prints the plan unless you pass `--yes`, and `--check ID` limits it to one check. Checks with no safe repair print the manual step.
 
+The Charter's backend adds its own checks. Docker and Podman report rootless mode, seccomp and the cgroup version (`engine.*`). Kubernetes reports the context, the namespace's Pod Security level, the CRDs and controller version skew (`k8s.*`). Installing missing CRDs changes the cluster, so `fix` does it only with `--check k8s.crds`.
+
 ## What Rune Box adds
 
 | Concern | Container alone | Rune Box |
