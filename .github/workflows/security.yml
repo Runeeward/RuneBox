@@ -50,7 +50,7 @@ jobs:
           tool: cargo-audit@0.22.2
       - name: cargo audit
         # Each ignored advisory has its reason in deny.toml.
-        run: cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0620
+        run: cargo audit --ignore RUSTSEC-2026-0620
 
   # Filesystem scan of the repo: vulnerable dependencies, committed secrets,
   # and IaC/Dockerfile misconfigurations.
