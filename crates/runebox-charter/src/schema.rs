@@ -505,13 +505,23 @@ impl Limits {
 }
 
 /// Spawns N sandboxes sharing a task board, authored under `[cohort]`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Fleet {
-    /// Citadels the Cohort starts; validation requires at least 1.
+    /// Citadels the Cohort starts: 1 when unset, and validation requires
+    /// at least 1.
     pub replicas: i64,
     /// Optional task identifiers to distribute.
     pub task_board: Vec<String>,
+}
+
+impl Default for Fleet {
+    fn default() -> Self {
+        Self {
+            replicas: 1,
+            task_board: Vec::new(),
+        }
+    }
 }
 
 /// The tamper-evident ledger sink and redaction policy, authored under

@@ -301,6 +301,12 @@ mod tests {
     }
 
     #[test]
+    fn cohort_without_replicas_starts_one() {
+        let c = crate::load::parse_bytes(b"[cohort]\ntask_board = [\"a\"]\n", true).unwrap();
+        assert_eq!(c.fleet.as_ref().map(|f| f.replicas), Some(1));
+    }
+
+    #[test]
     fn numeric_uid_matches_go() {
         assert_eq!(numeric_uid(" 1000:1000 "), Some(1000));
         assert_eq!(numeric_uid("0"), Some(0));
