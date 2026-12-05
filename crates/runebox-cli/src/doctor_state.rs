@@ -14,6 +14,7 @@ use crate::common::go_io_error;
 use crate::doctor::{Diagnosis, FAIL, OK, WARN, ids};
 
 /// Below this much free space `state.disk` warns.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub const MIN_FREE_BYTES: u64 = 1 << 30;
 
 /// Adds `state.disk`, `keys.signing` and `audit.sink`, reading settings
@@ -60,6 +61,7 @@ fn free_bytes(path: &Path) -> nix::Result<u64> {
 }
 
 /// `state.disk` for `free` bytes against a `min` threshold.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub fn disk_verdict(d: &mut Diagnosis, shown: &str, free: u64, min: u64) {
     if free < min {
         d.push(
@@ -82,6 +84,7 @@ pub fn disk_verdict(d: &mut Diagnosis, shown: &str, free: u64, min: u64) {
     }
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 fn human_bytes(b: u64) -> String {
     const MIB: u64 = 1 << 20;
     const GIB: u64 = 1 << 30;
