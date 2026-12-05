@@ -32,6 +32,12 @@ pub mod ids {
     pub const POLICIES: &str = "config.policies";
     /// The state directory exists, is private and is writable.
     pub const STATE_DIR: &str = "state.dir";
+    /// The state directory's file system has enough free space.
+    pub const STATE_DISK: &str = "state.disk";
+    /// The ledger signing key is present, readable and private.
+    pub const KEYS_SIGNING: &str = "keys.signing";
+    /// The ledger and any `RUNEBOX_AUDIT_*` sinks can be written.
+    pub const AUDIT_SINK: &str = "audit.sink";
     /// The selected Charter loads and passes lint.
     pub const CHARTER: &str = "charter.lint";
     /// The Charter's runtime backend is reachable.
@@ -50,10 +56,18 @@ pub mod ids {
     pub const K8S_CRDS: &str = "k8s.crds";
     /// The controller, when installed, matches the CLI version.
     pub const K8S_CONTROLLER: &str = "k8s.controller";
+    /// The policy bundle pulls, verifies and has a format this CLI reads.
+    pub const POLICY_BUNDLE: &str = "policy.bundle";
+    /// Egress rule CIDRs parse and their hostnames resolve.
+    pub const EGRESS_RULES: &str = "egress.rules";
+    /// MCP endpoints accept connections.
+    pub const EGRESS_MCP: &str = "egress.mcp";
     /// Every `[[env]]` secret source resolves.
     pub const SECRETS: &str = "secrets.sources";
     /// The sandbox image is a published reference.
     pub const IMAGE: &str = "image.reference";
+    /// The engine has the sandbox image, by its pinned digest if any.
+    pub const IMAGE_PULL: &str = "image.pull";
 
     /// Every ID, in report order.
     pub const ALL: &[&str] = &[
@@ -61,6 +75,9 @@ pub mod ids {
         CONFIG_DIR,
         POLICIES,
         STATE_DIR,
+        STATE_DISK,
+        KEYS_SIGNING,
+        AUDIT_SINK,
         CHARTER,
         RUNTIME,
         ENGINE_ROOTLESS,
@@ -70,8 +87,12 @@ pub mod ids {
         K8S_NAMESPACE,
         K8S_CRDS,
         K8S_CONTROLLER,
+        POLICY_BUNDLE,
+        EGRESS_RULES,
+        EGRESS_MCP,
         SECRETS,
         IMAGE,
+        IMAGE_PULL,
     ];
 }
 
@@ -107,6 +128,13 @@ pub enum Action {
     /// Server-side-apply the runebox CRDs into the current Kubernetes
     /// context. Cluster-wide, so it runs only when its check is named.
     InstallCrds,
+    /// Pull the sandbox image with the container engine.
+    PullImage {
+        /// `docker` or `podman`.
+        runtime: String,
+        /// The image reference, digest included.
+        image: String,
+    },
 }
 
 impl Action {
@@ -120,6 +148,7 @@ impl Action {
                 dir.join("quickstart.toml").display()
             ),
             Self::InstallCrds => "install the runebox CRDs into the current context".into(),
+            Self::PullImage { runtime, image } => format!("{runtime} pull {image}"),
         }
     }
 
@@ -142,6 +171,9 @@ impl Action {
                     .map(|_| ())
             }
             Self::InstallCrds => crate::doctor_backend::install_crds_current().await,
+            Self::PullImage { runtime, image } => {
+                crate::doctor_charter::pull_image(runtime, image).await
+            }
         }
     }
 }
@@ -443,10 +475,13 @@ pub async fn run_doctor(config_dir: &str, requested: &str) -> Diagnosis {
         vec![],
     );
 
+    crate::doctor_charter::charter_checks(&mut d, &p).await;
+    let mut backend = String::new();
     match runebox_backend::for_charter(&p).await {
         Ok(be) => {
             d.push(ids::RUNTIME, OK, format!("{} reachable", be.name()), vec![]);
             crate::doctor_backend::backend_checks(&mut d, be.name()).await;
+            backend = be.name().to_owned();
         }
         Err(e) => d.push(
             ids::RUNTIME,
@@ -475,6 +510,7 @@ pub async fn run_doctor(config_dir: &str, requested: &str) -> Diagnosis {
     } else {
         d.push(ids::IMAGE, OK, image.clone(), vec![]);
     }
+    crate::doctor_charter::image_check(&mut d, &backend, image).await;
     d
 }
 
@@ -497,6 +533,7 @@ pub fn local_checks(config_dir: &str, state_dir: &Path) -> Diagnosis {
         d.push(ids::POLICIES, OK, format!("{} found", names.len()), vec![]);
     }
     check_state_dir(&mut d, state_dir);
+    crate::doctor_state::state_checks(&mut d, state_dir, &|k| std::env::var(k).ok());
     d
 }
 
