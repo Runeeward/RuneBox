@@ -14,10 +14,6 @@ version = 2
 db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
 ignore = [
-    # RUSTSEC-2026-0620 (curve25519-dalek AVX-512 backend bug). 4.1.3 only
-    # uses that backend when built with nightly; every build here uses
-    # stable. Remove when ed25519-dalek 3 (curve25519-dalek >= 5.1) lands.
-    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only in curve25519-dalek 4.1.3; builds use stable" },
     # RUSTSEC-2024-0449 (unsafe-libyaml unmaintained) arrives through
     # kube-client -> serde_yaml and our serde_yaml_ng (the maintained fork of
     # serde_yaml, kept on libyaml so Charter YAML parses exactly as before).
