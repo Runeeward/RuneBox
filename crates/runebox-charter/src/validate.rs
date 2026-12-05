@@ -40,8 +40,10 @@ pub enum ValidationError {
     BundleKeySize(usize),
     #[error("{0}")]
     Governance(String),
-    #[error("fleet.replicas must be >= 0")]
-    FleetReplicas,
+    #[error("network.rule[{index}]: verdict must be \"allow\" or \"deny\", got {verdict:?}")]
+    NetworkRuleVerdict { index: usize, verdict: String },
+    #[error("cohort.replicas must be at least 1, got {0}")]
+    FleetReplicas(i64),
     #[error("ide.port must be between 1 and 65535, got {0}")]
     IdePort(i64),
 }
@@ -79,6 +81,14 @@ impl Charter {
         let enforce = self.network.enforce.as_str();
         if !crate::schema::ENFORCE_MODES.contains(&enforce) {
             return Err(ValidationError::NetworkEnforce(enforce.to_owned()));
+        }
+        for (index, r) in self.network.rules.iter().enumerate() {
+            if !is_network_verdict(&r.verdict) {
+                return Err(ValidationError::NetworkRuleVerdict {
+                    index,
+                    verdict: r.verdict.clone(),
+                });
+            }
         }
         if self.network.strict_egress()
             && numeric_uid(&self.host.user) == Some(STRICT_PROXY_UID.into())
@@ -132,8 +142,8 @@ impl Charter {
                 return Err(ValidationError::BundleKeySize(raw.len()));
             }
         }
-        if self.fleet.as_ref().is_some_and(|f| f.replicas < 0) {
-            return Err(ValidationError::FleetReplicas);
+        if let Some(f) = self.fleet.as_ref().filter(|f| f.replicas < 1) {
+            return Err(ValidationError::FleetReplicas(f.replicas));
         }
         if self.ide.enabled {
             if self.ide.port == 0 {
@@ -160,6 +170,13 @@ impl Charter {
     }
 }
 
+/// Whether `v` is a network rule verdict egress understands: `allow` or
+/// `deny`, any case, surrounding whitespace ignored.
+fn is_network_verdict(v: &str) -> bool {
+    let v = v.trim();
+    v.eq_ignore_ascii_case("allow") || v.eq_ignore_ascii_case("deny")
+}
+
 /// Parses the numeric uid from a `uid` or `uid:gid` user spec; names and
 /// out-of-range numbers yield `None`.
 pub(crate) fn numeric_uid(user: &str) -> Option<i64> {
@@ -174,7 +191,7 @@ pub(crate) fn numeric_uid(user: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::{Host, Network};
+    use crate::schema::{Fleet, Host, Network, NetworkRule};
 
     #[test]
     fn rejects_strict_egress_proxy_uid() {
@@ -233,6 +250,54 @@ mod tests {
         p.network.enforce.clear();
         p.network.default = "allow".into();
         assert!(!p.network.strict_egress());
+    }
+
+    #[test]
+    fn network_rule_verdict_must_be_allow_or_deny() {
+        let mut p = Charter::default();
+        p.apply_defaults();
+        p.network.default = "deny".into();
+        for ok in ["allow", "deny", " Allow ", "DENY"] {
+            p.network.rules = vec![NetworkRule {
+                verdict: ok.into(),
+                hostname: "example.com".into(),
+                ..NetworkRule::default()
+            }];
+            assert!(p.validate().is_ok(), "{ok:?}");
+        }
+        for bad in ["", "  ", "require-approval", "block"] {
+            p.network.rules[0].verdict = bad.into();
+            assert_eq!(
+                p.validate(),
+                Err(ValidationError::NetworkRuleVerdict {
+                    index: 0,
+                    verdict: bad.into()
+                }),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cohort_replicas_must_be_at_least_one() {
+        let mut p = Charter::default();
+        p.apply_defaults();
+        for n in [0, -1] {
+            p.fleet = Some(Fleet {
+                replicas: n,
+                ..Fleet::default()
+            });
+            assert_eq!(p.validate(), Err(ValidationError::FleetReplicas(n)));
+        }
+        p.fleet = Some(Fleet {
+            replicas: 1,
+            ..Fleet::default()
+        });
+        assert!(p.validate().is_ok());
+        assert_eq!(
+            ValidationError::FleetReplicas(0).to_string(),
+            "cohort.replicas must be at least 1, got 0"
+        );
     }
 
     #[test]

@@ -187,7 +187,11 @@ pub fn render_learned_policy(events: &[Event], include_allowed: bool) -> String 
         return out;
     }
     for (tool, action, verdict) in &seen {
-        if tool == "net" && valid_exact_hostname(action) {
+        // A network rule takes only allow or deny; other verdicts stay [[policy]].
+        if tool == "net"
+            && matches!(verdict.as_str(), "allow" | "deny")
+            && valid_exact_hostname(action)
+        {
             out.push_str("\n[[network.rule]]\n");
             let _ = writeln!(out, "verdict  = {}", go_quote(verdict));
             let _ = writeln!(out, "hostname = {}", go_quote(action));
@@ -509,6 +513,16 @@ credential = "gh"
         ] {
             assert!(got.contains(want), "missing {want:?} in:\n{got}");
         }
+    }
+
+    #[test]
+    fn render_learned_policy_keeps_net_approvals_out_of_network_rules() {
+        let got = render_learned_policy(
+            &[event("net", "pypi.org", "require-approval", false)],
+            false,
+        );
+        assert!(!got.contains("[[network.rule]]"), "{got}");
+        assert!(got.contains(r#"match   = "pypi.org""#), "{got}");
     }
 
     #[test]

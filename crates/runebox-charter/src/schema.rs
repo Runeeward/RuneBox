@@ -135,7 +135,8 @@ pub struct Charter {
     /// the dashboard does not offer actions the sandbox cannot execute.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,
-    /// `[prompt]`: optional system prompt.
+    /// `[prompt]`: optional system prompt. Informational: only shown in the
+    /// Charter summary; nothing passes it to the agent.
     pub prompt: Prompt,
     /// `[[env]]`: variables set in the sandbox, resolved on every run.
     pub env: Vec<EnvVar>,
@@ -256,8 +257,8 @@ pub struct Host {
     /// when empty.
     #[serde(rename = "type")]
     pub host_type: HostType,
-    /// Free-form label; only displayed and compared when checking that one
-    /// Charter narrows another.
+    /// Informational label: only displayed and compared when checking that
+    /// one Charter narrows another.
     pub name: String,
     /// Sandbox image; loading fills [`crate::DEFAULT_SANDBOX_IMAGE`] when empty.
     pub image: String,
@@ -396,8 +397,8 @@ impl Network {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NetworkRule {
-    /// `allow` (any case) permits the target; any other value, empty
-    /// included, denies it.
+    /// `allow` or `deny` (any case); validation rejects anything else,
+    /// empty included.
     pub verdict: String,
     /// Host to match; `*.example.com` matches subdomains at any depth but
     /// not the bare domain. One host per rule.
@@ -507,7 +508,7 @@ impl Limits {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Fleet {
-    /// Citadels the Cohort starts; values below 1 start one.
+    /// Citadels the Cohort starts; validation requires at least 1.
     pub replicas: i64,
     /// Optional task identifiers to distribute.
     pub task_board: Vec<String>,
