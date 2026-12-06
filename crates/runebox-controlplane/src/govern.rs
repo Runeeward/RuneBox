@@ -28,8 +28,8 @@ pub struct ToolResult {
     pub approval_id: String,
     /// The approval wait ran out with no decision, so the call did not run.
     /// The approval stays in the Conclave inbox; once it is decided, sending
-    /// the same call again runs it (approved) or refuses it (denied).
-    /// Omitted when false.
+    /// the same call again runs it (approved) or refuses it (denied), within
+    /// [`crate::approvals::LEFT_APPROVAL_TTL`]. Omitted when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pending: bool,
     /// The command's exit status; 0 when the call did not run.
@@ -220,7 +220,7 @@ impl Manager {
         let (view, mut decided, fresh) =
             match self
                 .approvals
-                .open(&sess.sandbox.id, &call.tool, &call.arg, &reason)
+                .open(&sess.sandbox.id, &call.tool, &call.arg, &call.args, &reason)
             {
                 Gate::Decided { approve: true, .. } => return None,
                 Gate::Decided { id, approve: false } => {
@@ -236,11 +236,8 @@ impl Manager {
         // approval left by an earlier timeout leaves it in place.
         let forget = ForgetOnDrop {
             store: &self.approvals,
-            id: if fresh {
-                view.id.clone()
-            } else {
-                String::new()
-            },
+            id: view.id.clone(),
+            fresh,
         };
         self.record(
             sess,

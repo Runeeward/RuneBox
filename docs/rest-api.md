@@ -185,6 +185,8 @@ A schedule body has exactly one of `cron` (5 fields, UTC) or `every` (a duration
 A call whose approval wait runs out returns `202` with `pending: true` and
 the `approval_id`. The approval stays in the inbox; once it is decided,
 sending the same call again runs it (approved) or refuses it (denied).
+Both the undecided approval and a decision on it expire 15 minutes after
+the wait ran out; a later call raises a new approval.
 
 ## Error contract
 

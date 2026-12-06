@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use runebox_ledger::gotime::{self, Time};
 use serde::Serialize;
@@ -27,18 +28,59 @@ pub struct ApprovalView {
     pub created: Time,
 }
 
+/// How long a left-over approval (its call's wait ran out) stays
+/// decidable, and how long a decision on it waits for the call to be sent
+/// again, counted from when the wait ran out.
+pub(crate) const LEFT_APPROVAL_TTL: Duration = Duration::from_secs(15 * 60);
+
 #[derive(Debug)]
 struct Pending {
     view: ApprovalView,
+    /// The held call's full argument vector (part of its identity).
+    args: Vec<String>,
     /// Delivers true on approve, false on deny.
     decided: oneshot::Sender<bool>,
+    /// When the last waiter went away without a decision; `None` while a
+    /// call waits.
+    left_at: Option<Instant>,
 }
 
-/// What a held call is: its Citadel, tool and action.
-type CallKey = (String, String, String);
+impl Pending {
+    fn is_call(&self, key: &CallKey) -> bool {
+        self.view.sandbox == key.0
+            && self.view.tool == key.1
+            && self.view.action == key.2
+            && self.args == key.3
+    }
 
-fn call_key(sandbox: &str, tool: &str, action: &str) -> CallKey {
-    (sandbox.to_owned(), tool.to_owned(), action.to_owned())
+    fn key(&self) -> CallKey {
+        (
+            self.view.sandbox.clone(),
+            self.view.tool.clone(),
+            self.view.action.clone(),
+            self.args.clone(),
+        )
+    }
+}
+
+/// What a held call is: its Citadel, tool, action summary and full argv.
+type CallKey = (String, String, String, Vec<String>);
+
+fn call_key(sandbox: &str, tool: &str, action: &str, args: &[String]) -> CallKey {
+    (
+        sandbox.to_owned(),
+        tool.to_owned(),
+        action.to_owned(),
+        args.to_vec(),
+    )
+}
+
+/// A decision on a left-over approval, waiting for its call.
+#[derive(Debug)]
+struct Stored {
+    id: String,
+    approve: bool,
+    expires: Instant,
 }
 
 /// How a governed call that needs approval proceeds ([`ApprovalStore::open`]).
@@ -67,12 +109,13 @@ pub(crate) enum Gate {
 ///
 /// A governed call whose wait times out leaves its approval in the inbox.
 /// Deciding it then stores the decision, and the next identical call
-/// (same Citadel, tool and action) uses it once instead of asking again.
+/// (same Citadel, tool, action and argv) uses it once instead of asking
+/// again. Both expire [`LEFT_APPROVAL_TTL`] after the wait ran out.
 #[derive(Debug, Default)]
 pub struct ApprovalStore {
     pending: Mutex<HashMap<String, Pending>>,
     /// Decisions on approvals whose waiter had gone, keyed by the call.
-    decided: Mutex<HashMap<CallKey, (String, bool)>>,
+    decided: Mutex<HashMap<CallKey, Stored>>,
 }
 
 impl ApprovalStore {
@@ -87,6 +130,25 @@ impl ApprovalStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn lock_decided(&self) -> MutexGuard<'_, HashMap<CallKey, Stored>> {
+        self.decided
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Drops expired left-over approvals and stored decisions. A waiter
+    /// that went away unnoticed starts its window now.
+    fn prune(&self, now: Instant) {
+        self.lock().retain(|_, p| {
+            if !p.decided.is_closed() {
+                return true;
+            }
+            let left = *p.left_at.get_or_insert(now);
+            now < left + LEFT_APPROVAL_TTL
+        });
+        self.lock_decided().retain(|_, d| now < d.expires);
+    }
+
     /// Registers a pending approval and returns its view and the receiver
     /// the waiting call blocks on.
     pub fn create(
@@ -94,6 +156,17 @@ impl ApprovalStore {
         sandbox: &str,
         tool: &str,
         action: &str,
+        reason: &str,
+    ) -> (ApprovalView, oneshot::Receiver<bool>) {
+        self.create_with_args(sandbox, tool, action, &[], reason)
+    }
+
+    fn create_with_args(
+        &self,
+        sandbox: &str,
+        tool: &str,
+        action: &str,
+        args: &[String],
         reason: &str,
     ) -> (ApprovalView, oneshot::Receiver<bool>) {
         let (tx, rx) = oneshot::channel();
@@ -109,7 +182,9 @@ impl ApprovalStore {
             view.id.clone(),
             Pending {
                 view: view.clone(),
+                args: args.to_vec(),
                 decided: tx,
+                left_at: None,
             },
         );
         (view, rx)
@@ -118,22 +193,43 @@ impl ApprovalStore {
     /// The gate for a governed call that needs approval: a stored decision
     /// for the same call, else the same call's approval left by a timed-out
     /// wait (re-joined), else a new approval.
-    pub(crate) fn open(&self, sandbox: &str, tool: &str, action: &str, reason: &str) -> Gate {
-        let key = call_key(sandbox, tool, action);
-        if let Some((id, approve)) = self.lock_decided().remove(&key) {
-            return Gate::Decided { id, approve };
+    pub(crate) fn open(
+        &self,
+        sandbox: &str,
+        tool: &str,
+        action: &str,
+        args: &[String],
+        reason: &str,
+    ) -> Gate {
+        self.open_at(sandbox, tool, action, args, reason, Instant::now())
+    }
+
+    fn open_at(
+        &self,
+        sandbox: &str,
+        tool: &str,
+        action: &str,
+        args: &[String],
+        reason: &str,
+        now: Instant,
+    ) -> Gate {
+        self.prune(now);
+        let key = call_key(sandbox, tool, action, args);
+        if let Some(d) = self.lock_decided().remove(&key) {
+            return Gate::Decided {
+                id: d.id,
+                approve: d.approve,
+            };
         }
         {
             let mut pending = self.lock();
-            let left = pending.values_mut().find(|p| {
-                p.decided.is_closed()
-                    && p.view.sandbox == sandbox
-                    && p.view.tool == tool
-                    && p.view.action == action
-            });
+            let left = pending
+                .values_mut()
+                .find(|p| p.decided.is_closed() && p.is_call(&key));
             if let Some(p) = left {
                 let (tx, rx) = oneshot::channel();
                 p.decided = tx;
+                p.left_at = None;
                 return Gate::Wait {
                     view: p.view.clone(),
                     decided: rx,
@@ -141,7 +237,7 @@ impl ApprovalStore {
                 };
             }
         }
-        let (view, decided) = self.create(sandbox, tool, action, reason);
+        let (view, decided) = self.create_with_args(sandbox, tool, action, args, reason);
         Gate::Wait {
             view,
             decided,
@@ -149,19 +245,15 @@ impl ApprovalStore {
         }
     }
 
-    fn lock_decided(&self) -> MutexGuard<'_, HashMap<CallKey, (String, bool)>> {
-        self.decided
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
     /// Every pending approval, in no particular order.
     pub fn list(&self) -> Vec<ApprovalView> {
+        self.prune(Instant::now());
         self.lock().values().map(|p| p.view.clone()).collect()
     }
 
     /// One pending approval, without resolving it.
     pub fn get(&self, id: &str) -> Option<ApprovalView> {
+        self.prune(Instant::now());
         self.lock().get(id).map(|p| p.view.clone())
     }
 
@@ -174,23 +266,41 @@ impl ApprovalStore {
     /// Like [`ApprovalStore::resolve`], returning what was resolved so the
     /// caller can record who decided it.
     pub fn resolve_view(&self, id: &str, approve: bool) -> Option<ApprovalView> {
+        self.resolve_view_at(id, approve, Instant::now())
+    }
+
+    fn resolve_view_at(&self, id: &str, approve: bool, now: Instant) -> Option<ApprovalView> {
+        self.prune(now);
         let p = self.lock().remove(id)?;
+        let key = p.key();
         // The waiter may already have timed out; keep the decision for the
-        // next identical call.
+        // next identical call until the window closes.
         if p.decided.send(approve).is_err() {
-            let v = &p.view;
+            let left = p.left_at.unwrap_or(now);
             self.lock_decided().insert(
-                call_key(&v.sandbox, &v.tool, &v.action),
-                (v.id.clone(), approve),
+                key,
+                Stored {
+                    id: p.view.id.clone(),
+                    approve,
+                    expires: left + LEFT_APPROVAL_TTL,
+                },
             );
         }
         Some(p.view)
     }
 
-    /// Drops an approval without a decision (a timed-out or abandoned
-    /// waiter), so the inbox holds no orphans.
+    /// Drops an approval without a decision (an abandoned waiter), so the
+    /// inbox holds no orphans.
     pub(crate) fn forget(&self, id: &str) {
         self.lock().remove(id);
+    }
+
+    /// Marks an approval left by a call whose wait ran out at `now`; its
+    /// expiry window starts here.
+    pub(crate) fn leave(&self, id: &str, now: Instant) {
+        if let Some(p) = self.lock().get_mut(id) {
+            p.left_at = Some(now);
+        }
     }
 
     /// Drops a Citadel's left-over approvals and stored decisions (on
@@ -202,24 +312,29 @@ impl ApprovalStore {
     }
 }
 
-/// Forgets an approval when the waiting call goes away without a decision,
-/// unless [`ForgetOnDrop::keep`] was called.
+/// Forgets an approval when the waiting call goes away without a decision.
+/// A call that re-joined a left-over approval leaves it in place instead,
+/// as does [`ForgetOnDrop::keep`].
 pub(crate) struct ForgetOnDrop<'a> {
     pub(crate) store: &'a ApprovalStore,
     pub(crate) id: String,
+    /// The approval was raised by this call.
+    pub(crate) fresh: bool,
 }
 
 impl ForgetOnDrop<'_> {
-    /// Leaves the approval in the inbox.
+    /// Leaves the approval in the inbox, its expiry window starting now.
     pub(crate) fn keep(mut self) {
-        self.id.clear();
+        self.fresh = false;
     }
 }
 
 impl Drop for ForgetOnDrop<'_> {
     fn drop(&mut self) {
-        if !self.id.is_empty() {
+        if self.fresh {
             self.store.forget(&self.id);
+        } else {
+            self.store.leave(&self.id, Instant::now());
         }
     }
 }
@@ -227,6 +342,10 @@ impl Drop for ForgetOnDrop<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn argv(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|s| (*s).to_owned()).collect()
+    }
 
     #[tokio::test]
     async fn resolve_delivers_once() {
@@ -250,11 +369,12 @@ mod tests {
     #[test]
     fn late_decision_is_used_once_by_the_same_call() {
         let s = ApprovalStore::new();
+        let ls = argv(&["ls"]);
         let Gate::Wait {
             view,
             decided,
             fresh,
-        } = s.open("sb", "shell", "ls", "r")
+        } = s.open("sb", "shell", "ls", &ls, "r")
         else {
             panic!("new approval");
         };
@@ -265,7 +385,7 @@ mod tests {
             view: again,
             decided,
             fresh,
-        } = s.open("sb", "shell", "ls", "r")
+        } = s.open("sb", "shell", "ls", &ls, "r")
         else {
             panic!("re-join");
         };
@@ -274,20 +394,84 @@ mod tests {
         assert_eq!(s.list().len(), 1, "no duplicate");
         assert!(s.resolve(&view.id, true), "still decidable");
         assert!(matches!(
-            s.open("sb", "shell", "rm", "r"),
+            s.open("sb", "shell", "rm", &argv(&["rm"]), "r"),
             Gate::Wait { fresh: true, .. }
         ));
-        match s.open("sb", "shell", "ls", "r") {
+        match s.open("sb", "shell", "ls", &ls, "r") {
             Gate::Decided { id, approve } => assert_eq!((id, approve), (view.id.clone(), true)),
             other => panic!("{other:?}"),
         }
         assert!(
             matches!(
-                s.open("sb", "shell", "ls", "r"),
+                s.open("sb", "shell", "ls", &ls, "r"),
                 Gate::Wait { fresh: true, .. }
             ),
             "used once"
         );
+    }
+
+    #[test]
+    fn same_summary_with_different_argv_is_another_call() {
+        let s = ApprovalStore::new();
+        let spaced = argv(&["rm", "a b"]);
+        let split = argv(&["rm", "a", "b"]);
+        let Gate::Wait { view, decided, .. } = s.open("sb", "shell", "rm a b", &spaced, "r") else {
+            panic!("new approval");
+        };
+        drop(decided);
+        // Not re-joined by a call that only shares the summary.
+        let Gate::Wait {
+            view: other,
+            decided,
+            fresh,
+        } = s.open("sb", "shell", "rm a b", &split, "r")
+        else {
+            panic!("separate approval");
+        };
+        assert!(fresh && other.id != view.id);
+        drop(decided);
+        assert!(s.resolve(&view.id, true));
+        assert!(
+            matches!(
+                s.open("sb", "shell", "rm a b", &split, "r"),
+                Gate::Wait { fresh: false, .. }
+            ),
+            "the decision is not used for different argv"
+        );
+        assert!(matches!(
+            s.open("sb", "shell", "rm a b", &spaced, "r"),
+            Gate::Decided { approve: true, .. }
+        ));
+    }
+
+    #[test]
+    fn left_over_approvals_and_decisions_expire() {
+        let s = ApprovalStore::new();
+        let ls = argv(&["ls"]);
+        let t0 = Instant::now();
+        let later = t0 + LEFT_APPROVAL_TTL + Duration::from_secs(1);
+
+        // A decided left-over approval is not used after the window.
+        let Gate::Wait { view, decided, .. } = s.open_at("sb", "shell", "ls", &ls, "r", t0) else {
+            panic!("new approval");
+        };
+        drop(decided);
+        s.leave(&view.id, t0);
+        assert!(s.resolve_view_at(&view.id, true, t0).is_some());
+        match s.open_at("sb", "shell", "ls", &ls, "r", later) {
+            Gate::Wait {
+                view: fresh,
+                fresh: true,
+                ..
+            } => assert_ne!(fresh.id, view.id),
+            other => panic!("expired decision used: {other:?}"),
+        }
+
+        // An undecided left-over approval can no longer be decided.
+        let (left, rx) = s.create("sb", "shell", "x", "");
+        drop(rx);
+        s.leave(&left.id, t0);
+        assert!(s.resolve_view_at(&left.id, true, later).is_none());
     }
 
     #[test]
@@ -306,7 +490,7 @@ mod tests {
         assert!(s.get(&live.id).is_some());
         assert!(s.get(&other.id).is_some());
         assert!(matches!(
-            s.open("sb", "shell", "d", ""),
+            s.open("sb", "shell", "d", &[], ""),
             Gate::Wait { fresh: true, .. }
         ));
     }
