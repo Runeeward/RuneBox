@@ -6,6 +6,9 @@ exit: 1
 [ok]   config.policies  31 found
 [warn] state.dir        $TMP/state does not exist yet; it is created on first use
                         fix: create $TMP/state (mode 0700)
+[ok]   state.disk       $TMP/state: at least 1 GiB free
+[ok]   keys.signing     no signing key yet; $TMP/state/keys/ledger.key is created on first run
+[ok]   audit.sink       no ledger yet and no RUNEBOX_AUDIT_* sink configured
 [fail] charter.lint     profile not found: "nope" (searched $REPO/examples)
 run `runebox fix` to see the repairs, `--yes` to apply
 --- stderr
