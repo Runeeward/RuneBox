@@ -337,8 +337,8 @@ function fillProfileSelect(sel, text) {
     sel.appendChild(
       el("option", {
 				value: p.name,
-				text: `${p.name} · ${p.host || "?"}`,
-				title: `network: ${p.egress || "unknown"}`,
+				text: `${p.name} · ${p.error ? "does not load" : p.host || "?"}`,
+				title: p.error || `network: ${p.egress || "unknown"}`,
 			})
     );
   }
@@ -681,9 +681,10 @@ function renderSandboxDetail() {
     line.textContent = "ephemeral (the policy does not keep the workspace across sleep)";
   } else {
     const parts = [ws.state || sb.status || "unknown"];
+    // idle_timeout_secs is omitted until a restored workspace wakes.
     if (ws.state === "running" && ws.idle_timeout_secs) {
       parts.push(`idle ${fmtDuration(ws.idle_secs)} of ${fmtDuration(ws.idle_timeout_secs)}`);
-    } else if (!ws.idle_timeout_secs) {
+    } else if (ws.idle_timeout_secs === 0) {
       parts.push("no idle sleep");
     }
     if (ws.slept_at) parts.push("slept " + fmtDateTime(ws.slept_at));

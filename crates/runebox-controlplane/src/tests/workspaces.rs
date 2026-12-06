@@ -10,7 +10,7 @@ use super::support::{Harness, harness, lock};
 use crate::workspaces::WORKSPACES_FILE_NAME;
 use crate::{
     AgentStatus, AgentTurnOptions, CreateOptions, Error, ForkOptions, Manager, SessionState,
-    StartAgentSessionOptions,
+    StartAgentSessionOptions, with_actor,
 };
 
 const PERSISTENT: &str = r#"
@@ -72,7 +72,7 @@ async fn sleeps_and_wakes_transparently_with_the_same_identity() {
     let status = h.mgr.workspace_status(&id).expect("tracked");
     assert_eq!(
         (status.state.as_str(), status.idle_timeout_secs),
-        ("running", 900)
+        ("running", Some(900))
     );
 
     assert!(h.mgr.sleep_citadel(&id).await.expect("sleep"));
@@ -249,6 +249,10 @@ async fn restart_rediscovers_sleeping_workspaces_and_rebuilds_them_on_use() {
     assert!(!lock(&h.fake.killed).contains(&asleep));
     assert!(!lock(&h.fake.killed).contains(&awake));
     assert_eq!(h.mgr.sandbox_owner(&asleep).as_deref(), Some("team"));
+    let st = h.mgr.workspace_status(&asleep).expect("tracked");
+    assert_eq!(st.idle_timeout_secs, None, "unknown until it wakes");
+    let v = serde_json::to_value(&st).expect("json");
+    assert!(v.get("idle_timeout_secs").is_none(), "omitted: {v}");
     assert_eq!(h.mgr.run(&run_id).expect("run").status, "running");
     let plain_runs: Vec<String> = h
         .mgr
@@ -651,4 +655,45 @@ async fn cancel_does_not_rewind() {
         .await
         .expect("next turn");
     assert_eq!(next.turn, 2);
+}
+
+#[tokio::test]
+async fn records_name_the_request_actor_as_creator() {
+    let h = harness(None).await;
+    h.write_charter("ws", PERSISTENT);
+    let opts = CreateOptions {
+        owner: "team".into(),
+        ..CreateOptions::default()
+    };
+    let id = with_actor("alice", h.mgr.create_sandbox("ws", opts))
+        .await
+        .expect("create")
+        .id;
+    let sess = h.mgr.session_handle(&id).expect("session");
+    assert_eq!(h.mgr.run(sess.run_id()).expect("run").actor, "alice");
+    let rec = lock(&h.mgr.workspaces).get(&id).cloned().expect("record");
+    assert_eq!(rec.actor, "alice");
+    let created = h
+        .records()
+        .await
+        .into_iter()
+        .find(|e| e.sandbox == id && e.action == "create")
+        .expect("create event");
+    assert_eq!(created.meta["actor"], "alice");
+}
+
+#[tokio::test]
+async fn zero_idle_timeout_means_never_sleeps() {
+    let h = harness(None).await;
+    h.write_charter(
+        "keep",
+        "[host]\ntype = \"container\"\nimage = \"ghcr.io/example/agent:1\"\n[workspace]\npersist = true\n",
+    );
+    let id = create(&h, "keep").await;
+    let st = h.mgr.workspace_status(&id).expect("tracked");
+    assert_eq!(st.idle_timeout_secs, Some(0));
+    assert_eq!(
+        serde_json::to_value(&st).expect("json")["idle_timeout_secs"],
+        0
+    );
 }

@@ -178,7 +178,8 @@ pub struct AgentSession {
         skip_serializing_if = "String::is_empty"
     )]
     pub tenant: String,
-    /// Principal that started the latest turn; omitted when unknown.
+    /// Principal that started the latest turn (the request's actor, else
+    /// the Citadel's creator); omitted when unknown.
     #[serde(
         default,
         deserialize_with = "nullable",
