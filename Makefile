@@ -45,10 +45,9 @@ helm:
 	helm template runebox deploy/helm/runebox --set server.enabled=true >/dev/null
 
 # Needs cargo-deny and cargo-audit (`cargo install --locked cargo-deny cargo-audit`).
-# Each ignored advisory has its reason in deny.toml.
 security:
 	$(CARGO) deny --locked check
-	$(CARGO) audit --ignore RUSTSEC-2026-0620
+	$(CARGO) audit
 
 # Mirrors the source, SDK, Charter, Helm, and dependency checks required
 # before merge. Container scans, Docker integration and runtime E2E tests
