@@ -98,7 +98,8 @@ export interface PerimeterDecision {
 export interface WorkspaceStatus {
   citadel_id: string;
   state: string;
-  idle_timeout_secs: number;
+  /** 0: never sleeps on idle. Omitted until a workspace restored after a restart wakes. */
+  idle_timeout_secs?: number;
   idle_secs: number;
   slept_at?: string;
   woke_at?: string;
@@ -232,6 +233,8 @@ export interface Profile {
   dns_resolvers?: string[];
   /** OCI runtime (or microVM monitor) the Charter runs under; `null` for the engine default. */
   runtime?: string | null;
+  /** Set when the Charter does not load; `host`, `egress` and `enforce` are then `unknown`. */
+  error?: string;
 }
 
 /** The result of a governed execution (shell / python / node). */

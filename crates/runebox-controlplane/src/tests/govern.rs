@@ -106,11 +106,62 @@ async fn approval_times_out_to_pending() {
         "{res:?}"
     );
     assert!(!res.approval_id.is_empty());
-    assert!(
-        h.mgr.approvals().list().is_empty(),
-        "timed-out approval is forgotten"
-    );
+    let left = h.mgr.approvals().list();
+    assert_eq!(left.len(), 1, "the approval stays in the inbox");
+    assert_eq!(left[0].id, res.approval_id);
     assert_eq!(h.fake.execs(), 0);
+
+    // Re-sending before a decision re-joins the same approval.
+    let again = h
+        .mgr
+        .file_write("fake-1", "/etc/passwd", "x")
+        .await
+        .expect("write");
+    assert_eq!(
+        (again.pending, again.approval_id.as_str()),
+        (true, res.approval_id.as_str())
+    );
+    assert_eq!(h.mgr.approvals().list().len(), 1);
+
+    // Approving it lets the next identical call run, once.
+    assert!(
+        h.mgr
+            .resolve_approval(&res.approval_id, true, "alice")
+            .await
+    );
+    let ran = h
+        .mgr
+        .file_write("fake-1", "/etc/passwd", "x")
+        .await
+        .expect("write");
+    assert_eq!(ran.verdict, Verdict::Allow);
+    assert_eq!(h.fake.execs(), 1);
+    let next = h
+        .mgr
+        .file_write("fake-1", "/etc/passwd", "x")
+        .await
+        .expect("write");
+    assert!(
+        next.pending && next.approval_id != res.approval_id,
+        "{next:?}"
+    );
+
+    // A late denial refuses the next identical call.
+    assert!(
+        h.mgr
+            .resolve_approval(&next.approval_id, false, "bob")
+            .await
+    );
+    let denied = h
+        .mgr
+        .file_write("fake-1", "/etc/passwd", "x")
+        .await
+        .expect("write");
+    assert_eq!(
+        (denied.verdict, denied.approval_id.as_str()),
+        (Verdict::Deny, next.approval_id.as_str())
+    );
+    assert_eq!(h.fake.execs(), 1);
 }
 
 #[tokio::test]

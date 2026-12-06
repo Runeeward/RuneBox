@@ -73,9 +73,11 @@ pub struct SandboxInfo {
 pub struct ProfileInfo {
     /// The Charter name.
     pub name: String,
-    /// `host.type` (`container` when unset or the Charter does not load).
+    /// `host.type` (`container` when unset; `unknown` when the Charter does
+    /// not load).
     pub host: String,
-    /// `deny-by-default` when `[network] default = "deny"`, else `open`.
+    /// `deny-by-default` when `[network] default = "deny"`, else `open`;
+    /// `unknown` when the Charter does not load.
     pub egress: String,
     /// `host.image`; omitted when unset.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -85,7 +87,8 @@ pub struct ProfileInfo {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,
     /// The effective egress enforcement mode: `strict` or `l3` for a deny
-    /// policy, `none` when egress is open.
+    /// policy, `none` when egress is open; `unknown` when the Charter does
+    /// not load.
     pub enforce: String,
     /// The DNS resolvers egress is pinned to (`RUNEBOX_DNS_RESOLVERS`);
     /// empty when none are configured or egress is open.
@@ -93,6 +96,18 @@ pub struct ProfileInfo {
     /// The OCI runtime (or microVM monitor) the Charter runs under; `None`
     /// when it is left to the engine's default.
     pub runtime: Option<String>,
+    /// Why the Charter could not be loaded; omitted when it loads. The other
+    /// fields then describe nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The principal that creates a Citadel, resolved like every Chronicle
+/// event: the request's actor, else `opts.actor`, else the owner. The
+/// session keeps it, so `Run.actor`, `WorkspaceRecord.actor` and the
+/// `sandbox create` event name the same principal.
+fn creator_actor(opts: &CreateOptions) -> String {
+    actor_or(first_non_empty(opts.actor.trim(), &opts.owner))
 }
 
 /// The `enforce` value reported for a Charter.
@@ -254,18 +269,31 @@ impl Manager {
                     enforce: "none".into(),
                     dns_resolvers: Vec::new(),
                     runtime: None,
+                    error: None,
                 };
-                if let Ok(c) = runebox_charter::load(&name, &opts) {
-                    info.enforce = effective_enforce(&c);
-                    info.dns_resolvers = effective_dns_resolvers(&c, &cfg);
-                    info.runtime = effective_runtime(&c, &cfg);
-                    info.image.clone_from(&c.host.image);
-                    info.capabilities = runebox_backend::charter_capabilities(&c);
-                    if !c.host.host_type.as_str().is_empty() {
-                        info.host = c.host.host_type.as_str().into();
+                match runebox_charter::load(&name, &opts) {
+                    Ok(c) => {
+                        info.enforce = effective_enforce(&c);
+                        info.dns_resolvers = effective_dns_resolvers(&c, &cfg);
+                        info.runtime = effective_runtime(&c, &cfg);
+                        info.image.clone_from(&c.host.image);
+                        info.capabilities = runebox_backend::charter_capabilities(&c);
+                        if !c.host.host_type.as_str().is_empty() {
+                            info.host = c.host.host_type.as_str().into();
+                        }
+                        if c.network.deny_by_default() {
+                            info.egress = "deny-by-default".into();
+                        }
                     }
-                    if c.network.deny_by_default() {
-                        info.egress = "deny-by-default".into();
+                    // Same wording as readiness: no host paths or parser
+                    // detail.
+                    Err(_) => {
+                        for f in [&mut info.host, &mut info.egress, &mut info.enforce] {
+                            "unknown".clone_into(f);
+                        }
+                        info.error = Some(format!(
+                            "policy could not be loaded; run `runebox doctor {name}` on the server host"
+                        ));
                     }
                 }
                 out.push(info);
@@ -471,7 +499,7 @@ impl Manager {
             .guard(guard)
             .env(env)
             .owner(opts.owner.clone())
-            .actor(first_non_empty(opts.actor.trim(), &opts.owner))
+            .actor(creator_actor(&opts))
             .run_id(run_id)
             .parent_run_id(parent_run_id)
             .agent(opts.agent.trim())
@@ -560,7 +588,7 @@ impl Manager {
             ev.meta.extend(evidence.ledger_meta());
         }
         ev.meta.insert("reason".into(), e.to_string());
-        let actor = actor_or(first_non_empty(opts.actor.trim(), &opts.owner));
+        let actor = creator_actor(opts);
         if !actor.is_empty() {
             ev.meta.insert("actor".into(), actor);
         }
@@ -636,6 +664,7 @@ impl Manager {
     /// run.
     pub async fn kill_sandbox(&self, id: &str) -> Result<()> {
         self.agents.cancel_for(id);
+        self.approvals.forget_sandbox(id);
         self.drop_schedules_for_citadel(id).await;
         if let Some(rec) = self.dormant(id) {
             return self.kill_dormant(rec).await;
