@@ -8,7 +8,7 @@ use runebox_charter::Verdict;
 use runebox_policy::Action;
 use serde::Serialize;
 
-use crate::approvals::ForgetOnDrop;
+use crate::approvals::{ForgetOnDrop, Gate};
 use crate::error::{Error, Result};
 use crate::manager::Manager;
 use crate::sessions::Session;
@@ -26,8 +26,10 @@ pub struct ToolResult {
     /// omitted otherwise.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub approval_id: String,
-    /// The approval wait ran out with no decision, so the call did not run
-    /// and the approval was dropped. Omitted when false.
+    /// The approval wait ran out with no decision, so the call did not run.
+    /// The approval stays in the Conclave inbox; once it is decided, sending
+    /// the same call again runs it (approved) or refuses it (denied), within
+    /// [`crate::approvals::LEFT_APPROVAL_TTL`]. Omitted when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pending: bool,
     /// The command's exit status; 0 when the call did not run.
@@ -128,55 +130,8 @@ impl Manager {
             Verdict::Allow => {}
             Verdict::RequireApproval => {
                 let reason = or_reason(&dec.reason, "approval required");
-                let (view, decided) =
-                    self.approvals
-                        .create(&sess.sandbox.id, &call.tool, &call.arg, &reason);
-                // An abandoned or timed-out call leaves no orphan; after a
-                // decision the entry is already gone.
-                let _forget = ForgetOnDrop {
-                    store: &self.approvals,
-                    id: view.id.clone(),
-                };
-                self.record(
-                    sess,
-                    "approval",
-                    &call.arg,
-                    &call.args,
-                    Verdict::RequireApproval.as_str(),
-                    -1,
-                    0,
-                    &reason,
-                )
-                .await;
-                let outcome = match self.config.approval_wait.filter(|d| !d.is_zero()) {
-                    Some(wait) => tokio::time::timeout(wait, decided).await.ok(),
-                    None => Some(decided.await),
-                };
-                match outcome {
-                    Some(Ok(true)) => {}
-                    Some(Ok(false)) => {
-                        self.record(
-                            sess,
-                            &call.tool,
-                            &call.arg,
-                            &call.args,
-                            "deny",
-                            -1,
-                            0,
-                            "denied by approver",
-                        )
-                        .await;
-                        let mut r = ToolResult::refused(Verdict::Deny, "denied by approver");
-                        r.approval_id = view.id;
-                        return Ok(r);
-                    }
-                    // Timed out (or the store dropped the decision).
-                    _ => {
-                        let mut r = ToolResult::refused(Verdict::RequireApproval, reason);
-                        r.pending = true;
-                        r.approval_id = view.id;
-                        return Ok(r);
-                    }
+                if let Some(r) = self.await_approval(sess, &call, reason).await {
+                    return Ok(r);
                 }
             }
             // Deny, and anything unrecognised, fails closed.
@@ -252,6 +207,96 @@ impl Manager {
             stderr,
             duration_ms: dur,
         })
+    }
+
+    /// The approval gate: `None` once the call is approved, else the
+    /// refusal to return (denied, or still pending when the wait ran out).
+    async fn await_approval(
+        &self,
+        sess: &Session,
+        call: &GovernCall,
+        reason: String,
+    ) -> Option<ToolResult> {
+        let (view, mut decided, fresh) =
+            match self
+                .approvals
+                .open(&sess.sandbox.id, &call.tool, &call.arg, &call.args, &reason)
+            {
+                Gate::Decided { approve: true, .. } => return None,
+                Gate::Decided { id, approve: false } => {
+                    return Some(self.denied_by_approver(sess, call, id).await);
+                }
+                Gate::Wait {
+                    view,
+                    decided,
+                    fresh,
+                } => (view, decided, fresh),
+            };
+        // An abandoned call leaves no orphan; a call that re-joined an
+        // approval left by an earlier timeout leaves it in place.
+        let forget = ForgetOnDrop {
+            store: &self.approvals,
+            id: view.id.clone(),
+            fresh,
+        };
+        self.record(
+            sess,
+            "approval",
+            &call.arg,
+            &call.args,
+            Verdict::RequireApproval.as_str(),
+            -1,
+            0,
+            &reason,
+        )
+        .await;
+        let outcome = match self.config.approval_wait.filter(|d| !d.is_zero()) {
+            Some(wait) => match tokio::time::timeout(wait, &mut decided).await {
+                Ok(r) => r.ok(),
+                Err(_) => {
+                    // Close first so a decision racing the timeout is either
+                    // seen here or stored for the next identical call.
+                    decided.close();
+                    decided.try_recv().ok()
+                }
+            },
+            None => decided.await.ok(),
+        };
+        match outcome {
+            Some(true) => None,
+            Some(false) => Some(self.denied_by_approver(sess, call, view.id).await),
+            // Timed out: the approval stays in the inbox, and deciding it
+            // settles the next identical call.
+            None => {
+                forget.keep();
+                let mut r = ToolResult::refused(Verdict::RequireApproval, reason);
+                r.pending = true;
+                r.approval_id = view.id;
+                Some(r)
+            }
+        }
+    }
+
+    async fn denied_by_approver(
+        &self,
+        sess: &Session,
+        call: &GovernCall,
+        id: String,
+    ) -> ToolResult {
+        self.record(
+            sess,
+            &call.tool,
+            &call.arg,
+            &call.args,
+            "deny",
+            -1,
+            0,
+            "denied by approver",
+        )
+        .await;
+        let mut r = ToolResult::refused(Verdict::Deny, "denied by approver");
+        r.approval_id = id;
+        r
     }
 
     async fn deny(&self, sess: &Session, call: &GovernCall, reason: String) -> Result<ToolResult> {

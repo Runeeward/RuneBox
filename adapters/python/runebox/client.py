@@ -128,7 +128,7 @@ class PerimeterDecision(TypedDict, total=False):
 class WorkspaceStatus(TypedDict, total=False):
     citadel_id: str
     state: str
-    idle_timeout_secs: int
+    idle_timeout_secs: int  # 0: never sleeps on idle; absent until a restored workspace wakes
     idle_secs: int
     slept_at: str
     woke_at: str
@@ -290,7 +290,8 @@ class RuneboxApprovalRequired(RuneboxError):
 
     ``approval_id`` identifies the pending request in the approvals inbox. The
     caller should pause and surface this to a human rather than working around
-    the gate.
+    the gate. Once it is decided, sending the same call again runs it
+    (approved) or refuses it (denied).
     """
 
     def __init__(self, approval_id: str, *, reason: str = "",
