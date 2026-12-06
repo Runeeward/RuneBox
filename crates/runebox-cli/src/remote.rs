@@ -160,6 +160,19 @@ pub async fn citadel_wake(c: &FleetClient, out: &mut Out<'_>, id: &str) -> Resul
     out.either(&v, || format!("citadel {id} is awake"))
 }
 
+/// The idle line of a workspace status. `idle_timeout_secs` is omitted
+/// while the session is not in memory, so the timeout is unknown.
+fn idle_text(w: &Value) -> String {
+    match w.get("idle_timeout_secs").and_then(Value::as_u64) {
+        None => "idle timeout known once awake".to_owned(),
+        Some(0) => "never sleeps on idle".to_owned(),
+        Some(timeout) => format!(
+            "idle {}s of {timeout}s",
+            w.get("idle_secs").and_then(Value::as_u64).unwrap_or(0)
+        ),
+    }
+}
+
 /// `citadel status <id>`: the Citadel (isolation evidence, usage, limits)
 /// and its workspace.
 pub async fn citadel_status(c: &FleetClient, out: &mut Out<'_>, id: &str) -> Result<()> {
@@ -180,18 +193,7 @@ pub async fn citadel_status(c: &FleetClient, out: &mut Out<'_>, id: &str) -> Res
         kv("isolation", s(&v, "isolation"));
         match v.get("workspace").filter(|w| w.is_object()) {
             Some(w) => {
-                let timeout = w
-                    .get("idle_timeout_secs")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0);
-                let idle = if timeout == 0 {
-                    "never sleeps on idle".to_owned()
-                } else {
-                    format!(
-                        "idle {}s of {timeout}s",
-                        w.get("idle_secs").and_then(Value::as_u64).unwrap_or(0)
-                    )
-                };
+                let idle = idle_text(w);
                 kv(
                     "workspace",
                     format!("persistent, {} ({idle})", s(w, "state")),

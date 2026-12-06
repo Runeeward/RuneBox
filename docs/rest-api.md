@@ -38,7 +38,7 @@ to the same authorization model as local tokens.
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/v1/charters` | List reachable Charters (under RBAC, scoped to the caller's `allowed_profiles`). Each entry has `name`, `host`, `egress`, `image`, `capabilities` and the effective isolation settings: `enforce` (`strict`, `l3` or `none`), `dns_resolvers` (pinned resolver IPs, empty when none) and `runtime` (OCI runtime, or `null` for the engine default). |
+| `GET` | `/v1/charters` | List reachable Charters (under RBAC, scoped to the caller's `allowed_profiles`). Each entry has `name`, `host`, `egress`, `image`, `capabilities` and the effective isolation settings: `enforce` (`strict`, `l3` or `none`), `dns_resolvers` (pinned resolver IPs, empty when none) and `runtime` (OCI runtime, or `null` for the engine default). A Charter that fails to load has `error` set and `host`, `egress` and `enforce` set to `unknown`. |
 
 ## Citadels
 
@@ -53,7 +53,7 @@ to the same authorization model as local tokens.
 | `POST` | `/v1/citadels/{id}/fork` | Copy the workspace into a new, independent Citadel (`profile`, `run_id`, `agent`, `provider`, `model`, `nano_cpus`, `memory_bytes`). A Charter not provably within the source's ([Charter subsumption](agent-harness.md#charter-subsumption)) needs an administrator. |
 | `POST` | `/v1/citadels/{id}/sleep` | Put a persistent Citadel to sleep now (`409 citadel_busy` while calls, terminals or agent turns are active). |
 | `POST` | `/v1/citadels/{id}/wake` | Wake a sleeping Citadel (any governed call also wakes it). |
-| `GET` | `/v1/citadels/{id}/workspace/status` | Workspace state of a persistent Citadel (`running`/`sleeping`, idle timeout, last sleep/wake, `forked_from`). |
+| `GET` | `/v1/citadels/{id}/workspace/status` | Workspace state of a persistent Citadel (`running`/`sleeping`, idle timeout, last sleep/wake, `forked_from`). `idle_timeout_secs` is `0` when it never sleeps on idle and omitted until a workspace restored after a restart wakes. |
 | `GET`/`POST` | `/v1/citadels/{id}/schedules` | List or create scheduled agent runs for the Citadel. |
 
 ## Runs
@@ -181,6 +181,10 @@ A schedule body has exactly one of `cron` (5 fields, UTC) or `every` (a duration
 | `GET` | `/v1/conclave` | Pending approvals. |
 | `POST` | `/v1/conclave/{id}/approve` | Approve a paused action. |
 | `POST` | `/v1/conclave/{id}/deny` | Deny a paused action. |
+
+A call whose approval wait runs out returns `202` with `pending: true` and
+the `approval_id`. The approval stays in the inbox; once it is decided,
+sending the same call again runs it (approved) or refuses it (denied).
 
 ## Error contract
 

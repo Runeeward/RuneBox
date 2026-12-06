@@ -23,7 +23,8 @@
 //! `retryable` is only set when re-sending the identical request cannot
 //! cause the work to run twice *and* waiting may change the answer (a rate
 //! limit, a shed retry storm). A pending approval is never retryable: the
-//! approval already queued may still release the original call.
+//! approval stays queued, and the call should be re-sent only after a human
+//! decides it.
 //!
 //! An error that does not prove nothing ran (an opaque internal failure, a
 //! backend error mid-exec) gets no refusal object.

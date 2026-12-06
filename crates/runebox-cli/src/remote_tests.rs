@@ -661,3 +661,19 @@ fn paths_and_queries_are_encoded() {
         "?query=a+b%26c&tags=x%2Cy"
     );
 }
+
+#[test]
+fn idle_text_tells_unknown_from_never() {
+    assert_eq!(
+        idle_text(&json!({"state": "sleeping", "idle_secs": 0})),
+        "idle timeout known once awake"
+    );
+    assert_eq!(
+        idle_text(&json!({"idle_timeout_secs": 0})),
+        "never sleeps on idle"
+    );
+    assert_eq!(
+        idle_text(&json!({"idle_timeout_secs": 900, "idle_secs": 12})),
+        "idle 12s of 900s"
+    );
+}

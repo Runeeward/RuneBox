@@ -181,8 +181,11 @@ pub struct WorkspaceStatus {
     pub citadel_id: String,
     /// The session state (`running`, `sleeping`, `waking`, ...).
     pub state: String,
-    /// The Charter's idle timeout in seconds (0: never sleeps on idle).
-    pub idle_timeout_secs: u64,
+    /// The Charter's idle timeout in seconds (0: never sleeps on idle);
+    /// omitted when the session is not in memory (a sleeping workspace
+    /// after a restart), until it wakes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_timeout_secs: Option<u64>,
     /// Seconds since the last governed activity (0 while asleep).
     pub idle_secs: u64,
     /// When the workspace last went to sleep (RFC 3339); omitted if it never
@@ -348,8 +351,7 @@ impl Manager {
         let state = sess.as_ref().map_or(SessionState::Sleeping, |s| s.state());
         let idle_timeout_secs = sess
             .as_ref()
-            .and_then(|s| s.charter.idle_timeout())
-            .map_or(0, |d| d.as_secs());
+            .map(|s| s.charter.idle_timeout().map_or(0, |d| d.as_secs()));
         let idle_secs = match &sess {
             Some(s) if state == SessionState::Running => s.activity.idle_for().as_secs(),
             _ => 0,

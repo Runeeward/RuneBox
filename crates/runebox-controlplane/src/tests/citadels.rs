@@ -508,3 +508,31 @@ async fn list_profiles_reports_no_resolvers_when_unset() {
     assert!(p.dns_resolvers.is_empty());
     assert_eq!(p.runtime.as_deref(), Some("runc"));
 }
+
+#[tokio::test]
+async fn list_profiles_flags_a_charter_that_fails_to_load() {
+    let h = harness(None).await;
+    h.write_charter("dev", BASIC);
+    h.write_charter("broken", "[network\ndefault = ");
+    let profiles = h.mgr.list_profiles().await.expect("profiles");
+    let by_name = |n: &str| {
+        let p = profiles.iter().find(|p| p.name == n).expect("listed");
+        serde_json::to_value(p).expect("json")
+    };
+    let broken = by_name("broken");
+    assert_eq!(
+        (&broken["host"], &broken["egress"], &broken["enforce"]),
+        (
+            &serde_json::json!("unknown"),
+            &serde_json::json!("unknown"),
+            &serde_json::json!("unknown")
+        )
+    );
+    let err = broken["error"].as_str().expect("error");
+    assert!(err.contains("runebox doctor broken"), "{err}");
+    assert!(!err.contains(".toml"), "no host paths: {err}");
+    assert!(
+        by_name("dev").get("error").is_none(),
+        "omitted when it loads"
+    );
+}
