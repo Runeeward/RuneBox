@@ -15,6 +15,8 @@ mod cohort;
 mod common;
 mod doctor;
 mod doctor_backend;
+mod doctor_charter;
+mod doctor_state;
 mod efficiency;
 mod enter;
 mod inspect;
