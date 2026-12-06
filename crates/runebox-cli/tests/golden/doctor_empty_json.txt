@@ -28,6 +28,24 @@ exit: 1
       "status": "warn",
       "message": "$TMP/state does not exist yet; it is created on first use",
       "fix": "create $TMP/state (mode 0700)"
+    },
+    {
+      "id": "state.disk",
+      "name": "state.disk",
+      "status": "ok",
+      "message": "$TMP/state: at least 1 GiB free"
+    },
+    {
+      "id": "keys.signing",
+      "name": "keys.signing",
+      "status": "ok",
+      "message": "no signing key yet; $TMP/state/keys/ledger.key is created on first run"
+    },
+    {
+      "id": "audit.sink",
+      "name": "audit.sink",
+      "status": "ok",
+      "message": "no ledger yet and no RUNEBOX_AUDIT_* sink configured"
     }
   ],
   "ready": false
