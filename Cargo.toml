@@ -56,7 +56,7 @@ base64 = "0.23"
 hex = "0.4"
 
 # Crypto (same choices as Rune Guard: ring-backed rustls, dalek signatures).
-ed25519-dalek = { version = "2", default-features = false, features = ["std", "zeroize", "rand_core"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
 sha2 = "0.11"
 hmac = "0.13"
 rand = "0.10"
