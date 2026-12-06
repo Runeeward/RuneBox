@@ -483,10 +483,9 @@ fn cidr_covers(a: &str, b: &str) -> bool {
     }
 }
 
-/// An empty network verdict defaults to allow, matching backend translation.
+/// Only `allow` (any case) permits, matching the egress gate.
 fn is_allow_verdict(v: &str) -> bool {
-    let v = v.trim().to_lowercase();
-    v.is_empty() || v == "allow"
+    v.trim().eq_ignore_ascii_case("allow")
 }
 
 fn is_root_user(user: &str) -> bool {
